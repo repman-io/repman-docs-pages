@@ -1,69 +1,117 @@
 export const meta = {
-    "title": "How to distribute private packages from GitHub using Repman",
-    "description": "How to distribute private packages from GitHub using Repman - PHP Repository Manager",
+    "title": "How to distribute private packages from GitHub using Buddy",
+    "description": "How to publish a private Composer package from a GitHub repository to the Buddy Composer registry and install it with Composer",
     "order": 1
 };
 
-# How to distribute private packages from GitHub using Repman - PHP Repository Manager
+# How to distribute private packages from GitHub using Buddy
 
-## 1. Create an account on repman.io
+<Hint type="warning">
 
-[https://app.repman.io/register](https://app.repman.io/register)
+**Repman Cloud (app.repman.io) shuts down on December 11, 2026.** Self-hosted Repman is not affected. To host private Composer packages in the cloud, see [Composer registry](https://buddy.works/docs/artifacts/composer-registry) and [Quick start](https://buddy.works/docs/artifacts/quickstart) in the Buddy docs.
 
-You can sign up with your GitHub, GitLab or Bitbucket account, or your email address:
+</Hint>
 
-![Sign up](/docs/static/articles/tutorials/how-to-distribute-private-package-from-github/sign-up.png)
+This tutorial shows how to publish a private package from a GitHub repository to the Composer registry in Buddy and install it with Composer. If you run your own Repman instance, see [Self-hosted](/docs/standalone).
 
-## 2. Create your first organization
+## 1. Create an account in Buddy
 
-Your organization will act as a storage for private packages. After creating an organization, you will be able to share your packages with individuals using tokens – for example with your clients or company employees. An organization must have a unique name per Repman instance.
+[https://buddy.works/sign-up](https://buddy.works/sign-up)
 
-![Add organization](/docs/static/articles/tutorials/how-to-distribute-private-package-from-github/add-organization.png)
+You can sign up with your GitHub, GitLab or Bitbucket account, or your email address. Buddy stores your private packages as artifacts in your workspace.
 
-## 3. Add a new package to your organization
+## 2. Create a project from your GitHub repository
 
-In this example, we'll use GitHub for authentication. Switch to the "Packages" tab and click "Add new package":
+In your workspace, add a new project, choose GitHub as the Git provider and select the repository with your package.
 
-![Add new package](/docs/static/articles/tutorials/how-to-distribute-private-package-from-github/add-package.png)
+## 3. Set the package name
 
-Choose "GitHub" repository type. You will be asked for additional permission to your GitHub account. Once accepted, Repman will scan the list of your repositories, allowing you to choose the ones you want to import:
+In the Buddy Composer registry, the package name has the form `<workspace>/<artifact>`. For example, the `project` artifact in the `acme` workspace accepts only the `acme/project` package. Set the `name` field in your package's `composer.json` and commit the change:
 
-![Select package type](/docs/static/articles/tutorials/how-to-distribute-private-package-from-github/select-package-type.png)
-
-Upon adding a new package, Repman will need some time to gather package metadata and synchronize all required data. You will see this status on the packages list:
-
-![Package added](/docs/static/articles/tutorials/how-to-distribute-private-package-from-github/package-added.png)
-
-When completed, your package will be ready to ship to the desired destination:
-
-![Package list](/docs/static/articles/tutorials/how-to-distribute-private-package-from-github/package-list.png)
-
-## 4. (Optional) Create and share new access token
-
-Composer must have access to the Repman repository data. You can create an individual token (without limits) with a custom name, or use the default one generated during the organization setup.
-
-## 5. Configure Composer
-
-With the token in hand, you can authorize Composer with  the following command (replace `TOKEN_VALUE` with the actual token):
-
-```bash
-composer config --global --auth http-basic.acme.repo.repman.io token TOKEN_VALUE
+```json
+{
+    "name": "acme/project"
+}
 ```
 
-The last step is adding the following lines to your `composer.json` (modify accordingly if you have more configured repositories):
+You don't have to change the PHP namespaces in your code.
+
+<Hint type="info">
+
+Repman accepted any vendor name. If your package used a different vendor in Repman, the applications that use it must require the new name.
+
+</Hint>
+
+## 4. Publish the package on every tag
+
+Add a pipeline that runs on every pushed tag. The first action copies the package files to the `dist` directory and sets the version from the tag. The second action publishes `dist` to the registry and creates the artifact on the first run:
+
+```yaml
+- pipeline: publish-package
+  name: Publish package
+  events:
+  - type: PUSH
+    refs:
+    - refs/tags/*
+  actions:
+  - action: Prepare package
+    type: BUILD
+    docker_image_name: library/composer
+    docker_image_tag: "2"
+    commands: |-
+      composer validate --no-check-publish
+      rm -rf dist && mkdir dist
+      cp -r composer.json src dist/
+      cd dist && composer config version "$(echo "$BUDDY_RUN_TAG" | sed 's/^v//')"
+  - action: Publish to Composer registry
+    type: COMPOSER_PUBLISH
+    artifact: project
+    path: dist
+```
+
+The version must be a valid semantic version, for example `1.0.0` or `1.1.0-beta.1`. The `sed` command removes the `v` prefix, so the `v1.0.0` tag is published as `1.0.0`.
+
+To publish the first version, push a tag:
+
+```bash
+git tag 1.0.0
+git push origin 1.0.0
+```
+
+<Hint type="info">
+
+Repman also synchronized branches as `dev-*` versions. The Buddy registry accepts only semantic versions, so publish a pre-release tag (for example `1.1.0-beta.1`) instead of installing `dev-main`.
+
+</Hint>
+
+## 5. Create an access token
+
+Composer needs a token to read packages from the registry. In Buddy, create a [personal access token](https://buddy.works/docs/api/getting-started/oauth2/personal-access-token) with the `ARTIFACT_READ` scope. You can restrict the token to one workspace and set its expiration date.
+
+## 6. Configure Composer
+
+Authorize Composer with the token (replace `TOKEN_VALUE` with the actual token):
+
+```bash
+composer config --global --auth http-basic.composer.registry.sh token TOKEN_VALUE
+```
+
+Then add the registry to your application's `composer.json` (keep your other repositories if you have any):
 
 ```json
 {
     "repositories": [
-        {"type": "composer", "url": "https://acme.repo.repman.io"}
+        {"type": "composer", "url": "https://composer.registry.sh"}
     ]
 }
 ```
 
-## 6. Install your private package
+## 7. Install your private package
 
-You can now demand your private package with the regular `require` command, for example:
+You can now require your private package with the regular `require` command, for example:
 
 ```bash
 composer require acme/project
 ```
+
+To install the package in CI, pass the token in the `COMPOSER_AUTH` variable instead of `auth.json`. Details are in [Composer registry](https://buddy.works/docs/artifacts/composer-registry).
